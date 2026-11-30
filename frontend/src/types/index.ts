@@ -68,6 +68,16 @@ export interface SkillGap {
   severity: 'critical' | 'preferred' | 'informational'
 }
 
+export interface OfflineAnalysis {
+  roleRelevance: number
+  responsibilityFit: number
+  projectImpact: number
+  evidenceQuality: number
+  dataCompleteness: number
+  matchedEvidence: string[]
+  reviewFlags: string[]
+}
+
 export interface CandidateAnalysis {
   candidateId: string
   name: string
@@ -113,6 +123,7 @@ export interface CandidateAnalysis {
   projectsMatch?: number
   overallMatch?: number
   matchedSkills?: string[]
+  offlineAnalysis?: OfflineAnalysis
 }
 
 export interface AutoCompareMatch {

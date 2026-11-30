@@ -14,7 +14,7 @@ fallback / consistency check for the AI path.
 """
 
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from app.models.schemas import (
     CandidateAnalysis,
@@ -23,16 +23,43 @@ from app.models.schemas import (
     ParsedResume,
     ScoreBreakdown,
     SkillGap,
+    OfflineAnalysis,
 )
 
 WEIGHTS = {
-    "requiredSkills": 0.35,
-    "experience": 0.25,
-    "projects": 0.15,
-    "education": 0.10,
+    "requiredSkills": 0.33,
+    "experience": 0.24,
+    "projects": 0.18,
+    "education": 0.08,
     "certifications": 0.05,
-    "preferredSkills": 0.10,
+    "preferredSkills": 0.12,
 }
+
+# Equivalent spellings are compared locally, not guessed by a model.  This is
+# deliberately small and auditable: a synonym can only earn credit when it is
+# a conventional name for the same technology.
+SKILL_ALIASES = {
+    "node.js": {"node", "nodejs", "node.js"},
+    "kubernetes": {"k8s", "kubernetes"},
+    "postgresql": {"postgres", "postgresql"},
+    "javascript": {"javascript", "js", "ecmascript"},
+    "typescript": {"typescript", "ts"},
+    "c++": {"c++", "cpp"},
+    "c#": {"c#", "csharp"},
+    "machine learning": {"machine learning", "ml"},
+    "google cloud": {"gcp", "google cloud", "google cloud platform"},
+    "amazon web services": {"aws", "amazon web services"},
+    "ci/cd": {"ci/cd", "cicd", "continuous integration", "continuous delivery"},
+}
+ROLE_WORDS = {"engineer", "developer", "scientist", "analyst", "designer", "manager", "architect", "devops", "backend", "frontend", "fullstack", "full stack", "machine learning", "data"}
+ROLE_FAMILIES = [
+    {"engineer", "developer", "backend", "frontend", "fullstack", "full", "stack", "software"},
+    {"scientist", "analyst", "data", "machine", "learning", "ml"},
+    {"devops", "sre", "platform", "cloud", "infrastructure"},
+    {"manager", "lead", "director", "head"},
+]
+STOP_WORDS = {"and", "the", "with", "for", "from", "that", "this", "into", "using", "will", "our", "your", "you", "are", "have", "role", "work", "team", "years", "experience"}
+IMPACT_WORDS = {"improved", "reduced", "increased", "saved", "scaled", "launched", "delivered", "grew", "optimized", "automated", "million", "%", "latency", "revenue"}
 
 
 def category_for_score(score: float) -> str:
@@ -56,7 +83,56 @@ def recommendation_for_score(score: float) -> str:
 
 
 def _normalize(text: str) -> str:
-    return text.lower().strip()
+    return re.sub(r"\s+", " ", text.lower().strip())
+
+
+def _canonical_skill(skill: str) -> str:
+    value = _normalize(skill)
+    for canonical, aliases in SKILL_ALIASES.items():
+        if value in aliases:
+            return canonical
+    return value
+
+
+def _contains_term(text: str, term: str) -> bool:
+    term = _normalize(term)
+    if not term:
+        return False
+    # Symbols in a few language names cannot safely use word boundaries.
+    if any(ch in term for ch in "+#./"):
+        return term in text
+    return bool(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text))
+
+
+def _resume_corpus(resume: ParsedResume) -> str:
+    return " ".join([
+        resume.summary or "", " ".join(resume.skills), " ".join(resume.achievements),
+        " ".join(f"{e.role} {e.company} {' '.join(e.description)}" for e in resume.workExperience),
+        " ".join(f"{p.name} {p.description} {' '.join(p.skills)}" for p in resume.projects),
+        " ".join(resume.certifications),
+    ]).lower()
+
+
+def _skill_evidence(skill: str, resume: ParsedResume) -> Tuple[float, str]:
+    """Return a stable evidence strength and its strongest source."""
+    canonical = _canonical_skill(skill)
+    aliases = SKILL_ALIASES.get(canonical, {canonical})
+    listed = {_canonical_skill(s) for s in resume.skills}
+    if canonical in listed:
+        return 0.90, "skills section"
+    project_text = " ".join(f"{p.name} {p.description} {' '.join(p.skills)}" for p in resume.projects).lower()
+    if any(_contains_term(project_text, alias) for alias in aliases):
+        return 1.0, "project evidence"
+    experience_text = " ".join(f"{e.role} {e.company} {' '.join(e.description)}" for e in resume.workExperience).lower()
+    if any(_contains_term(experience_text, alias) for alias in aliases):
+        return 0.9, "work experience"
+    if any(_contains_term((resume.summary or "").lower(), alias) for alias in aliases):
+        return 0.65, "professional summary"
+    return 0.0, ""
+
+
+def _tokens(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-zA-Z][a-zA-Z+#.]{2,}", text.lower()) if word not in STOP_WORDS}
 
 
 def _required_years(job: JobAnalysis) -> Optional[float]:
@@ -69,19 +145,36 @@ def _required_years(job: JobAnalysis) -> Optional[float]:
 # ---------------------------------------------------------------------------
 # Sub-scores
 # ---------------------------------------------------------------------------
-def _score_required_skills(job: JobAnalysis, resume: ParsedResume) -> Tuple[float, List[str], List[str]]:
-    required = [_normalize(s) for s in job.requiredSkills]
-    have = {_normalize(s) for s in resume.skills}
+def _score_required_skills(job: JobAnalysis, resume: ParsedResume) -> Tuple[float, List[str], List[str], Dict[str, str]]:
+    required = list(dict.fromkeys(job.requiredSkills))
     if not required:
-        return 70.0, [], []
+        return 70.0, [], [], {}
+    evidence: Dict[str, str] = {}
+    strength_total = 0.0
+    for skill in required:
+        strength, source = _skill_evidence(skill, resume)
+        if strength > 0:
+            evidence[skill] = source
+            strength_total += strength
+    matched = [skill for skill in required if skill in evidence]
+    missing = [skill for skill in required if skill not in evidence]
+    return round(strength_total / len(required) * 100, 1), matched, missing, evidence
 
-    matched = [s for s in job.requiredSkills if _normalize(s) in have]
-    missing = [s for s in job.requiredSkills if _normalize(s) not in have]
-    score = round(len(matched) / len(required) * 100, 1)
-    return score, matched, missing
+
+def _role_relevance(job: JobAnalysis, resume: ParsedResume) -> float:
+    job_tokens = _tokens(job.title)
+    job_roles = {token for token in job_tokens if token in ROLE_WORDS}
+    if not job_roles:
+        return 65.0 if resume.workExperience else 0.0
+    role_text = " ".join(e.role for e in resume.workExperience)
+    role_tokens = _tokens(role_text)
+    overlap = len(job_roles & role_tokens) / len(job_roles)
+    family_overlap = any(job_roles & family and role_tokens & family for family in ROLE_FAMILIES)
+    baseline = 58 if family_overlap else 35
+    return round(min(100.0, baseline + overlap * (100 - baseline)) if resume.workExperience else 0.0, 1)
 
 
-def _score_experience(job: JobAnalysis, resume: ParsedResume) -> Tuple[float, float, Optional[float]]:
+def _score_experience(job: JobAnalysis, resume: ParsedResume, role_relevance: float) -> Tuple[float, float, Optional[float]]:
     resume_years = sum(exp.years or 0 for exp in resume.workExperience)
     required = _required_years(job)
 
@@ -90,25 +183,47 @@ def _score_experience(job: JobAnalysis, resume: ParsedResume) -> Tuple[float, fl
 
     if required is None:
         # Neutral: some relevant experience present.
-        score = 70.0 if resume.workExperience else 30.0
+        score = 55.0 + role_relevance * 0.45 if resume.workExperience else 30.0
         return score, resume_years, None
 
-    score = min(100.0, round(resume_years / required * 100, 1))
+    years_score = min(100.0, resume_years / required * 100)
+    score = min(100.0, round(years_score * 0.75 + role_relevance * 0.25, 1))
     return score, resume_years, required
+
+
+def _project_impact(resume: ParsedResume) -> float:
+    if not resume.projects:
+        return 0.0
+    text = " ".join(f"{p.name} {p.description}" for p in resume.projects).lower()
+    impact_hits = sum(1 for word in IMPACT_WORDS if word in text)
+    quantified = len(re.findall(r"\b\d+(?:\.\d+)?\s*(?:%|x|ms|k|m)\b", text))
+    return round(min(100.0, 45 + min(30, len(resume.projects) * 12) + min(15, impact_hits * 3) + min(10, quantified * 3)), 1)
 
 
 def _score_projects(job: JobAnalysis, resume: ParsedResume) -> float:
     if not resume.projects:
-        return 0.0
-    required = {_normalize(s) for s in job.requiredSkills}
-    project_skills = {
-        _normalize(s) for p in resume.projects for s in (p.skills or [])
-    }
-    overlap = len(required & project_skills)
-    relevance = overlap / len(required) if required else 0.5
-    count_bonus = min(1.0, len(resume.projects) / 3)
-    score = (55 + relevance * 45) * (0.5 + 0.5 * count_bonus)
-    return round(min(100.0, score), 1)
+        # A candidate may have production experience but no separate portfolio
+        # project section. Give a modest, clearly bounded baseline rather than
+        # treating that omission as zero practical ability.
+        return 45.0 if resume.workExperience else 0.0
+    required = list(dict.fromkeys(job.requiredSkills))
+    project_text = " ".join(f"{p.name} {p.description} {' '.join(p.skills)}" for p in resume.projects).lower()
+    project_matches = sum(1 for skill in required if any(_contains_term(project_text, alias) for alias in SKILL_ALIASES.get(_canonical_skill(skill), {_canonical_skill(skill)})))
+    relevance = project_matches / len(required) if required else 0.6
+    return round(min(100.0, 30 + relevance * 50 + _project_impact(resume) * 0.20), 1)
+
+
+def _responsibility_fit(job: JobAnalysis, resume: ParsedResume) -> float:
+    if not job.keyResponsibilities:
+        return 60.0
+    corpus = _resume_corpus(resume)
+    scores = []
+    for responsibility in job.keyResponsibilities:
+        terms = _tokens(responsibility)
+        if not terms:
+            continue
+        scores.append(len(terms & _tokens(corpus)) / len(terms))
+    return round((sum(scores) / len(scores) * 100) if scores else 60.0, 1)
 
 
 def _score_education(job: JobAnalysis, resume: ParsedResume) -> float:
@@ -142,11 +257,10 @@ def _score_certifications(job: JobAnalysis, resume: ParsedResume) -> float:
 
 
 def _score_preferred_skills(job: JobAnalysis, resume: ParsedResume) -> float:
-    preferred = [_normalize(s) for s in job.preferredSkills]
+    preferred = list(dict.fromkeys(job.preferredSkills))
     if not preferred:
         return 60.0
-    have = {_normalize(s) for s in resume.skills}
-    matched = sum(1 for s in preferred if s in have)
+    matched = sum(_skill_evidence(skill, resume)[0] for skill in preferred)
     return round(matched / len(preferred) * 100, 1)
 
 
@@ -158,15 +272,15 @@ def _build_why_matches(
     resume: ParsedResume,
     matched_required: List[str],
     experience_years: float,
+    skill_evidence: Dict[str, str],
 ) -> List[MatchReason]:
     reasons: List[MatchReason] = []
-    have = {_normalize(s) for s in resume.skills}
 
     for skill in matched_required[:6]:
         reasons.append(
             MatchReason(
-                reason=f"{skill} experience found",
-                evidence=f"'{skill}' listed in resume skills",
+                reason=f"{skill} evidence found",
+                evidence=f"Matched from {skill_evidence.get(skill, 'resume evidence')}",
             )
         )
 
@@ -205,7 +319,7 @@ def _build_why_matches(
         )
 
     for skill in job.preferredSkills:
-        if _normalize(skill) in have:
+        if _skill_evidence(skill, resume)[0] > 0:
             reasons.append(
                 MatchReason(
                     reason=f"Preferred skill '{skill}' found",
@@ -214,6 +328,49 @@ def _build_why_matches(
             )
 
     return reasons[:8]
+
+
+def _completeness(resume: ParsedResume) -> Tuple[float, List[str]]:
+    fields = {
+        "professional summary": bool(resume.summary),
+        "skills": bool(resume.skills),
+        "work experience": bool(resume.workExperience),
+        "projects": bool(resume.projects),
+        "education": bool(resume.education),
+        "achievements": bool(resume.achievements),
+    }
+    missing = [label for label, exists in fields.items() if not exists]
+    return round(sum(fields.values()) / len(fields) * 100, 1), missing
+
+
+def _offline_analysis(
+    job: JobAnalysis,
+    resume: ParsedResume,
+    role_relevance: float,
+    responsibility_fit: float,
+    skill_evidence: Dict[str, str],
+) -> OfflineAnalysis:
+    completeness, missing_sections = _completeness(resume)
+    impact = _project_impact(resume)
+    evidence_items = [f"{skill}: {source}" for skill, source in skill_evidence.items()]
+    flags = []
+    if missing_sections:
+        flags.append("Missing resume sections: " + ", ".join(missing_sections[:3]))
+    if not resume.projects:
+        flags.append("No project evidence was found; validate practical experience in interview.")
+    if job.keyResponsibilities and responsibility_fit < 45:
+        flags.append("Limited direct evidence for the job responsibilities; probe role-specific examples.")
+    if job.requiredSkills and len(skill_evidence) < max(1, len(job.requiredSkills) // 2):
+        flags.append("Several required skills lack resume evidence.")
+    return OfflineAnalysis(
+        roleRelevance=role_relevance,
+        responsibilityFit=responsibility_fit,
+        projectImpact=impact,
+        evidenceQuality=round(min(100.0, 45 + len(skill_evidence) * 7 + (15 if resume.achievements else 0) + (10 if resume.projects else 0)), 1),
+        dataCompleteness=completeness,
+        matchedEvidence=evidence_items[:10],
+        reviewFlags=flags[:4],
+    )
 
 
 def _build_gaps(job: JobAnalysis, missing_required: List[str], matched_preferred: List[str]) -> List[SkillGap]:
@@ -338,9 +495,11 @@ def _default_ai_summary(candidate: CandidateAnalysis, job: JobAnalysis) -> str:
 # Main entry
 # ---------------------------------------------------------------------------
 def compute_analysis(job: JobAnalysis, resume: ParsedResume, index: int) -> CandidateAnalysis:
-    req_score, matched_required, missing_required = _score_required_skills(job, resume)
-    exp_score, experience_years, _ = _score_experience(job, resume)
+    req_score, matched_required, missing_required, skill_evidence = _score_required_skills(job, resume)
+    role_relevance = _role_relevance(job, resume)
+    exp_score, experience_years, _ = _score_experience(job, resume, role_relevance)
     proj_score = _score_projects(job, resume)
+    responsibility_fit = _responsibility_fit(job, resume)
     edu_score = _score_education(job, resume)
     cert_score = _score_certifications(job, resume)
     pref_score = _score_preferred_skills(job, resume)
@@ -364,8 +523,9 @@ def compute_analysis(job: JobAnalysis, resume: ParsedResume, index: int) -> Cand
     overall = max(0.0, min(100.0, overall))
 
     top_skills = resume.skills[:6]
-    why = _build_why_matches(job, resume, matched_required, experience_years)
-    gaps = _build_gaps(job, missing_required, matched_required)
+    why = _build_why_matches(job, resume, matched_required, experience_years, skill_evidence)
+    matched_preferred = [skill for skill in job.preferredSkills if _skill_evidence(skill, resume)[0] > 0]
+    gaps = _build_gaps(job, missing_required, matched_preferred)
 
     explanation = (
         f"Candidate matched {len(matched_required)} of {max(1, len(job.requiredSkills))} "
@@ -397,6 +557,7 @@ def compute_analysis(job: JobAnalysis, resume: ParsedResume, index: int) -> Cand
         educationLevel=_education_level(resume),
         topSkills=top_skills,
         certifications=resume.certifications,
+        offlineAnalysis=_offline_analysis(job, resume, role_relevance, responsibility_fit, skill_evidence),
     )
 
     # --- Extended heuristic fields -----------------------------------------

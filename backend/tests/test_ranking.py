@@ -66,6 +66,16 @@ class TestRankingService(unittest.TestCase):
         self.assertEqual(analysis.candidateId, "cand_1")
         self.assertTrue(len(analysis.whyMatches) > 0)
 
+    def test_offline_analysis_is_repeatable_and_explainable(self):
+        """The same resume/JD must score identically on every device."""
+        first = compute_analysis(self.job, self.strong_resume, 0)
+        second = compute_analysis(self.job, self.strong_resume, 0)
+        self.assertEqual(first.overallScore, second.overallScore)
+        self.assertEqual(first.scoreBreakdown, second.scoreBreakdown)
+        self.assertEqual(first.offlineAnalysis, second.offlineAnalysis)
+        self.assertGreater(first.offlineAnalysis.evidenceQuality, 0)
+        self.assertIn("Python: skills section", first.offlineAnalysis.matchedEvidence)
+
 
 if __name__ == "__main__":
     unittest.main()

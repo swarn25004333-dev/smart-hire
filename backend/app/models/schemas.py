@@ -85,6 +85,17 @@ class SkillGap(BaseModel):
         return mapping.get(v.lower().strip(), "informational")
 
 
+class OfflineAnalysis(BaseModel):
+    """Explainable signals produced locally without an LLM or network call."""
+    roleRelevance: float = 0
+    responsibilityFit: float = 0
+    projectImpact: float = 0
+    evidenceQuality: float = 0
+    dataCompleteness: float = 0
+    matchedEvidence: List[str] = Field(default_factory=list)
+    reviewFlags: List[str] = Field(default_factory=list)
+
+
 class CandidateAnalysis(BaseModel):
     candidateId: str
     name: str = "Not Found"
@@ -131,6 +142,7 @@ class CandidateAnalysis(BaseModel):
     projectsMatch: float = 0
     overallMatch: float = 0
     matchedSkills: List[str] = Field(default_factory=list)
+    offlineAnalysis: OfflineAnalysis = Field(default_factory=OfflineAnalysis)
 
 
 class ScreeningResult(BaseModel):

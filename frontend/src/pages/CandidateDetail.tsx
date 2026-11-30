@@ -220,6 +220,41 @@ Key Strengths: ${candidate.strengths.join('; ')}`
               </div>
             </section>
 
+            {candidate.offlineAnalysis && (
+              <section className="mb-8 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+                <div className="mb-1 flex items-center gap-2 text-base font-bold text-white">
+                  <Sparkles className="h-5 w-5 text-cyan-400" /> Explainable offline analysis
+                </div>
+                <p className="mb-4 text-xs text-slate-400">Deterministic evidence checks - no external AI call or random scoring.</p>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  {[
+                    ['Role relevance', candidate.offlineAnalysis.roleRelevance],
+                    ['Responsibility fit', candidate.offlineAnalysis.responsibilityFit],
+                    ['Project impact', candidate.offlineAnalysis.projectImpact],
+                    ['Evidence quality', candidate.offlineAnalysis.evidenceQuality],
+                    ['Resume completeness', candidate.offlineAnalysis.dataCompleteness],
+                  ].map(([label, value]) => (
+                    <div key={String(label)} className="rounded-xl border border-white/5 bg-slate-950/30 p-3">
+                      <p className="text-[11px] font-medium text-slate-400">{label}</p>
+                      <p className="mt-1 text-xl font-bold text-cyan-300">{Number(value).toFixed(0)}%</p>
+                    </div>
+                  ))}
+                </div>
+                {candidate.offlineAnalysis.matchedEvidence.length > 0 && (
+                  <div className="mt-4">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">Verified evidence</p>
+                    <div className="flex flex-wrap gap-2">{candidate.offlineAnalysis.matchedEvidence.map((item) => <Badge key={item} variant="secondary" className="border-cyan-500/20 bg-cyan-500/10 text-cyan-200">{item}</Badge>)}</div>
+                  </div>
+                )}
+                {candidate.offlineAnalysis.reviewFlags.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
+                    <p className="mb-1 text-xs font-semibold text-amber-300">Interview review flags</p>
+                    <ul className="space-y-1 text-xs text-slate-300">{candidate.offlineAnalysis.reviewFlags.map((flag) => <li key={flag}>- {flag}</li>)}</ul>
+                  </div>
+                )}
+              </section>
+            )}
+
             <div className="grid gap-6 lg:grid-cols-2">
               <section className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-5">
                 <h2 className="mb-4 flex items-center gap-2 text-base font-bold text-emerald-400">
