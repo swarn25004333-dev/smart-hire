@@ -40,6 +40,8 @@ def _load_runtime_settings():
         ):
             settings.openai_api_key = str(stored["openaiApiKey"]).strip()
         settings.offline_mode = bool(stored.get("offlineMode"))
+        provider = str(stored.get("aiProvider") or "gemini").lower()
+        os.environ["AI_PROVIDER"] = provider if provider in {"gemini", "grok"} else "gemini"
     except Exception as exc:  # noqa: BLE001
         logging.getLogger("smart-hire").warning("Could not load persisted settings: %s", exc)
 
@@ -114,7 +116,7 @@ if _REPORTS_DIR.exists():
 @app.get("/api/health", response_model=HealthResponse)
 @limiter.limit(settings.general_rate_limit)
 async def health(request: Request) -> HealthResponse:
-    provider = "groq" if settings.openai_api_key else "none"
+    provider = settings.ai_provider if settings.ai_enabled else "none"
     return HealthResponse(
         status="ok",
         aiProvider=provider,

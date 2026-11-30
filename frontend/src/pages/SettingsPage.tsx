@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const [openaiKey, setOpenaiKey] = useState('')
   const [theme, setTheme] = useState('dark')
   const [offlineMode, setOfflineMode] = useState(false)
+  const [provider, setProvider] = useState<'gemini' | 'grok'>('gemini')
 
   useEffect(() => {
     let cancelled = false
@@ -30,6 +31,7 @@ export default function SettingsPage() {
         setSettings(s)
         setTheme(s.theme || 'dark')
         setOfflineMode(s.offlineMode)
+        setProvider(s.aiProvider)
       })
       .catch((e) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e))
@@ -47,7 +49,7 @@ export default function SettingsPage() {
     setError(null)
     setSaved(false)
     try {
-      const payload: Record<string, string | boolean> = { theme, offlineMode }
+      const payload: Record<string, string | boolean> = { theme, offlineMode, aiProvider: provider }
       if (geminiKey.trim()) payload.geminiApiKey = geminiKey.trim()
       if (openaiKey.trim()) payload.openaiApiKey = openaiKey.trim()
       const updated = await updateSettings(payload)
@@ -117,7 +119,7 @@ export default function SettingsPage() {
 
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-300">Groq API Key</label>
+                    <label className="text-xs font-medium text-slate-300">Grok API Key</label>
                     <StatusPill configured={settings.openaiConfigured} />
                   </div>
                   <input
@@ -138,6 +140,16 @@ export default function SettingsPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-slate-300">Online AI provider</label>
+                  <div className="grid grid-cols-2 gap-2 sm:max-w-xs">
+                    {(['gemini', 'grok'] as const).map((name) => (
+                      <button key={name} onClick={() => setProvider(name)} className={cn('rounded-lg border px-4 py-2.5 text-sm font-semibold capitalize transition-colors', provider === name ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-300' : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10')}>
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.02] p-4">
                   <div>
                     <p className="flex items-center gap-2 text-sm font-medium text-slate-200">

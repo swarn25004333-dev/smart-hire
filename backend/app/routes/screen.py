@@ -12,6 +12,8 @@ from app.database import add_history, save_screening
 from app.models.schemas import ParsedResume, ScreeningResult
 from app.rate_limit import limiter
 from app.services import ai_service, mock_candidates, resume_parser
+from app.services.ranking_service import compute_analysis
+from app.services.sample_resumes import generate_sample_resumes
 from app.utils.helpers import anonymize_candidate
 
 logger = logging.getLogger("smart-hire.screen")
@@ -23,6 +25,8 @@ def _engine_label() -> str:
     engine = ai_service.current_engine()
     if engine == "groq":
         return "Powered by Groq"
+    if engine == "gemini":
+        return "Powered by Gemini"
     return "Offline AI Mode"
 
 
@@ -95,6 +99,9 @@ async def screen_resumes(
             raise HTTPException(status_code=400, detail=f"{upload.filename} exceeds the size limit.")
         if not data:
             raise HTTPException(status_code=400, detail=f"{upload.filename} is empty.")
+        filename = (upload.filename or "").lower()
+        if not filename.endswith((".pdf", ".docx", ".txt")):
+            raise HTTPException(status_code=400, detail=f"{upload.filename}: only resume files (PDF, DOCX, or plain text) are accepted.")
         try:
             parsed.append(resume_parser.parse_resume_bytes(data, upload.filename or "resume.pdf"))
         except ValueError as exc:
@@ -161,3 +168,26 @@ async def screen_resumes(
     logger.info("Screening pipeline finished: %d candidates, avg score %.1f (engine=%s)",
                 total, average, result.engine)
     return result
+
+
+@router.post("/api/screen-samples", response_model=ScreeningResult)
+@limiter.limit(settings.ai_screen_rate_limit)
+async def screen_sample_resumes(request: Request, job_description: str = Form(...), blind_screening: str = Form("false")) -> ScreeningResult:
+    """Screen the built-in 50 profiles with the deterministic local engine only."""
+    if len(job_description.strip()) < 20:
+        raise HTTPException(status_code=400, detail="Job description is too short.")
+    job = ai_service._heuristic_job_analysis(job_description)
+    parsed = generate_sample_resumes()
+    candidates = [compute_analysis(job, resume, index) for index, resume in enumerate(parsed)]
+    blind = blind_screening.strip().lower() in ("1", "true", "yes", "on")
+    if blind:
+        candidates = [anonymize_candidate(candidate, index + 1) for index, candidate in enumerate(candidates)]
+    candidates.sort(key=lambda candidate: (-candidate.overallScore, candidate.candidateId))
+    total = len(candidates)
+    return ScreeningResult(
+        jobId=f"sample-{uuid.uuid4().hex[:8]}", jobTitle=job.title, analyzedAt=datetime.now(timezone.utc).isoformat(),
+        totalCandidates=total, strongMatches=sum(c.matchCategory == "strong" for c in candidates),
+        averageScore=round(sum(c.overallScore for c in candidates) / total, 1), shortlisted=sum(c.overallScore >= 75 for c in candidates),
+        jobAnalysis=job, candidates=candidates, engine="offline", poweredBy="Offline deterministic demo engine",
+        autoCompare=mock_candidates.auto_compare(candidates[0]),
+    )

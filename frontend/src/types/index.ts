@@ -240,6 +240,7 @@ export interface SettingsResponse {
   openaiConfigured: boolean
   theme: string
   offlineMode: boolean
+  aiProvider: 'gemini' | 'grok'
 }
 
 export interface ChatResponse {

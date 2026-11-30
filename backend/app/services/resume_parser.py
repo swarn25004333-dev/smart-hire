@@ -466,4 +466,11 @@ def parse_resume_text(text: str) -> ParsedResume:
 def parse_resume_bytes(data: bytes, filename: str) -> ParsedResume:
     """Extract + structure a resume from its raw bytes."""
     text = extract_text_from_bytes(data, filename)
+    # A blank template, scan-only PDF, or non-resume must never appear as a
+    # fictional candidate named "Not Found" with a 0% score.  Ask for a
+    # readable exported resume instead. OCR can be added later explicitly.
+    if len(re.sub(r"\s+", "", text)) < 40:
+        raise ValueError(
+            "This file does not contain enough readable resume text. Upload a text-based PDF or DOCX resume (not a blank template or image-only scan)."
+        )
     return parse_resume_text(text)

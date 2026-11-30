@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Sparkles,
@@ -15,6 +15,8 @@ import {
   Zap,
   Star,
   Rocket,
+  Database,
+  Wifi,
 } from 'lucide-react'
 import Navbar from '@/components/layout/Navbar'
 import AuroraBackground from '@/components/layout/AuroraBackground'
@@ -26,6 +28,7 @@ import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
 import { useScreening } from '@/context/ScreeningContext'
 import { cn } from '@/lib/utils'
+import { getSettings, updateSettings } from '@/services/api'
 
 const STEPS = [
   {
@@ -61,12 +64,26 @@ export default function Dashboard() {
     blindScreening,
     setBlindScreening,
     setIsScreening,
+    useSampleResumes,
+    setUseSampleResumes,
   } = useScreening()
 
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
+  const [offlineMode, setOfflineMode] = useState(true)
+  const [provider, setProvider] = useState<'gemini' | 'grok'>('gemini')
 
-  const canSubmit = jobDescription.trim().length > 20 && uploadedFiles.length > 0
+  const canSubmit = jobDescription.trim().length > 20 && (useSampleResumes || uploadedFiles.length > 0)
+
+  useEffect(() => {
+    getSettings().then((s) => { setOfflineMode(s.offlineMode); setProvider(s.aiProvider) }).catch(() => undefined)
+  }, [])
+
+  const setEngine = async (offline: boolean, nextProvider = provider) => {
+    setOfflineMode(offline)
+    setProvider(nextProvider)
+    try { await updateSettings({ offlineMode: offline, aiProvider: nextProvider }) } catch { /* settings will retry on next visit */ }
+  }
 
   const handleStart = () => {
     if (!canSubmit) return
@@ -173,6 +190,17 @@ export default function Dashboard() {
                 />
               </div>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button onClick={() => setUseSampleResumes(!useSampleResumes)} className={cn('rounded-xl border p-4 text-left transition', useSampleResumes ? 'border-emerald-400/50 bg-emerald-500/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5')}>
+                  <span className="flex items-center gap-2 text-sm font-bold text-white"><Database className="h-4 w-4 text-emerald-400" /> 50 offline demo resumes</span>
+                  <span className="mt-1 block text-xs text-slate-400">Stable, privacy-safe profiles for reproducible comparison.</span>
+                </button>
+                <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                  <div className="flex items-center justify-between"><span className="flex items-center gap-2 text-sm font-bold text-white"><Wifi className="h-4 w-4 text-cyan-400" /> Analysis mode</span><span className={cn('text-xs font-semibold', offlineMode ? 'text-emerald-400' : 'text-violet-300')}>{offlineMode ? 'Offline' : `Online · ${provider}`}</span></div>
+                  <div className="mt-3 flex gap-2"><button onClick={() => setEngine(true)} className={cn('rounded-md px-3 py-1.5 text-xs font-semibold', offlineMode ? 'bg-cyan-500 text-white' : 'bg-white/5 text-slate-400')}>Offline</button><button onClick={() => setEngine(false)} className={cn('rounded-md px-3 py-1.5 text-xs font-semibold', !offlineMode ? 'bg-violet-500 text-white' : 'bg-white/5 text-slate-400')}>Online AI</button>{!offlineMode && <select value={provider} onChange={(e) => setEngine(false, e.target.value as 'gemini' | 'grok')} className="ml-auto rounded-md border border-white/10 bg-slate-900 px-2 text-xs text-slate-200"><option value="gemini">Gemini</option><option value="grok">Grok</option></select>}</div>
+                </div>
+              </div>
+
               <div className="flex items-center justify-between rounded-xl border border-white/5 bg-white/[0.03] px-4 py-3">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
@@ -194,8 +222,8 @@ export default function Dashboard() {
 
               <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-slate-500">
-                  {uploadedFiles.length > 0
-                    ? `${uploadedFiles.length} resume${uploadedFiles.length > 1 ? 's' : ''} ready to screen`
+                  {(uploadedFiles.length > 0 || useSampleResumes)
+                    ? (useSampleResumes ? '50 demo resumes ready for deterministic comparison' : `${uploadedFiles.length} resume${uploadedFiles.length > 1 ? 's' : ''} ready to screen`)
                     : 'Add a job description and at least one resume'}
                 </p>
                 <Button

@@ -28,6 +28,8 @@ interface ScreeningContextValue {
   setIsScreening: (value: boolean) => void
   compareIds: string[]
   setCompareIds: (ids: string[]) => void
+  useSampleResumes: boolean
+  setUseSampleResumes: (value: boolean) => void
   reset: () => void
 }
 
@@ -40,6 +42,7 @@ export function ScreeningProvider({ children }: { children: ReactNode }) {
   const [result, setResult] = useState<ScreeningResult | null>(null)
   const [isScreening, setIsScreening] = useState(false)
   const [compareIds, setCompareIds] = useState<string[]>([])
+  const [useSampleResumes, setUseSampleResumes] = useState(false)
 
   const addFiles = (files: UploadedFile[]) => {
     setUploadedFiles((prev) => [...prev, ...files])
@@ -57,6 +60,7 @@ export function ScreeningProvider({ children }: { children: ReactNode }) {
     setResult(null)
     setIsScreening(false)
     setCompareIds([])
+    setUseSampleResumes(false)
   }
 
   return (
@@ -76,6 +80,8 @@ export function ScreeningProvider({ children }: { children: ReactNode }) {
         setIsScreening,
         compareIds,
         setCompareIds,
+        useSampleResumes,
+        setUseSampleResumes,
         reset,
       }}
     >

@@ -8,6 +8,8 @@ no API key is configured or offline mode is enabled.
 import json
 import logging
 import re
+import urllib.error
+import urllib.request
 from typing import Any, Dict, List
 
 from app.config import settings
@@ -17,7 +19,7 @@ from app.services.resume_parser import SKILL_LEXICON, _matches
 
 logger = logging.getLogger("smart-hire.ai")
 
-# Tracks which engine actually produced the last analysis (groq/offline).
+# Tracks which engine actually produced the last analysis.
 _ENGINE = {"value": "offline"}
 
 
@@ -29,14 +31,13 @@ def powered_by_label() -> str:
     engine = current_engine()
     if engine == "groq":
         return "Powered by Groq"
+    if engine == "gemini":
+        return "Powered by Gemini"
     return "Offline AI Mode"
 
 
 def _mark_engine() -> None:
-    if settings.openai_api_key and not settings.offline_mode:
-        _ENGINE["value"] = "groq"
-    else:
-        _ENGINE["value"] = "offline"
+    _ENGINE["value"] = settings.ai_provider if settings.ai_enabled else "offline"
 
 
 def _redact_secrets(text: str) -> str:
@@ -48,8 +49,7 @@ def _redact_secrets(text: str) -> str:
 
 
 def _provider_configured() -> bool:
-    """A valid Groq API key must be present before any external call is made."""
-    return bool(settings.openai_api_key)
+    return settings.ai_enabled
 
 
 # ---------------------------------------------------------------------------
@@ -66,10 +66,10 @@ def _call_openai(prompt: str) -> Dict[str, Any]:
             "openai package is not installed. Install it with: pip install openai"
         ) from exc
 
-    logger.info("Calling Groq...")
-    logger.info("AI provider: Groq (via OpenAI SDK)")
+    logger.info("Calling Grok...")
+    logger.info("AI provider: Grok (via OpenAI-compatible SDK)")
     logger.info("AI model: %s", settings.openai_model)
-    logger.info("Groq endpoint: %s", settings.groq_base_url)
+    logger.info("Grok endpoint: %s", settings.groq_base_url)
 
     try:
         client = OpenAI(
@@ -92,21 +92,21 @@ def _call_openai(prompt: str) -> Dict[str, Any]:
             temperature=0.2,
             response_format={"type": "json_object"},
         )
-        logger.info("Groq response received")
+        logger.info("Grok response received")
     except Exception as exc:
         err_msg = _redact_secrets(str(exc))
-        logger.error("Groq API call failed: %s", err_msg)
+        logger.error("Grok API call failed: %s", err_msg)
         err_lower = err_msg.lower()
         if "rate" in err_lower or "429" in err_lower:
-            raise RuntimeError("Groq API rate limit exceeded") from exc
+            raise RuntimeError("Grok API rate limit exceeded") from exc
         if "timeout" in err_lower or "deadline" in err_lower:
-            raise RuntimeError("Groq API request timed out") from exc
+            raise RuntimeError("Grok API request timed out") from exc
         if any(w in err_lower for w in ["invalid_api_key", "invalid api key", "unauthorized", "incorrect api key", "401", "authenticationerror"]):
-            raise RuntimeError("Groq API authentication error: invalid or missing API key") from exc
-        raise RuntimeError(f"Groq API error: {err_msg}") from exc
+            raise RuntimeError("Grok API authentication error: invalid or missing API key") from exc
+        raise RuntimeError(f"Grok API error: {err_msg}") from exc
 
     if not completion.choices or not completion.choices[0].message or not completion.choices[0].message.content:
-        raise RuntimeError("Groq API returned an empty response")
+        raise RuntimeError("Grok API returned an empty response")
 
     content = completion.choices[0].message.content.strip()
     if content.startswith("```"):
@@ -117,14 +117,34 @@ def _call_openai(prompt: str) -> Dict[str, Any]:
     try:
         return json.loads(content)
     except json.JSONDecodeError as exc:
-        logger.error("Groq API returned invalid JSON: %s", exc)
-        raise RuntimeError(f"Groq API returned invalid JSON: {exc}") from exc
+        logger.error("Grok API returned invalid JSON: %s", exc)
+        raise RuntimeError(f"Grok API returned invalid JSON: {exc}") from exc
+
+
+def _call_gemini(prompt: str) -> Dict[str, Any]:
+    """Call Gemini's REST API without adding a browser-exposed dependency."""
+    api_key = settings.gemini_api_key
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent?key={api_key}"
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": "Return ONLY valid JSON.\n\n" + prompt}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    request = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=settings.ai_timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        content = payload["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(content)
+    except (urllib.error.URLError, urllib.error.HTTPError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Gemini API error: {_redact_secrets(str(exc))}") from exc
 
 
 def _structured_json(prompt: str) -> Dict[str, Any]:
     if not _provider_configured():
         raise RuntimeError("No AI provider configured")
-    return _call_openai(prompt)
+    return _call_openai(prompt) if settings.ai_provider == "grok" else _call_gemini(prompt)
 
 
 # ---------------------------------------------------------------------------
@@ -201,9 +221,8 @@ def analyze_job(job_text: str) -> JobAnalysis:
         _ENGINE["value"] = "offline"
         return _heuristic_job_analysis(job_text)
 
-    logger.info("AI provider: Groq")
-    logger.info("AI model: %s", settings.openai_model)
-    logger.info("Calling Groq for job analysis...")
+    logger.info("AI provider: %s", settings.ai_provider)
+    logger.info("Calling %s for job analysis...", settings.ai_provider)
 
     prompt = f"""You are a job-description analyzer for an ATS tool.
 Extract the following fields from the job description below.
@@ -227,7 +246,7 @@ JOB DESCRIPTION:
         if not job.title or job.title == "Untitled Role":
             job.title = job_text.splitlines()[0][:80] if job_text.splitlines() else "Job Position"
         _mark_engine()
-        logger.info("Groq job analysis completed successfully")
+        logger.info("%s job analysis completed successfully", settings.ai_provider)
         return job
     except Exception as exc:
         err_msg = _redact_secrets(str(exc))
@@ -235,8 +254,8 @@ JOB DESCRIPTION:
             logger.info("No AI provider configured; using heuristic fallback.")
             _ENGINE["value"] = "offline"
             return _heuristic_job_analysis(job_text)
-        logger.error("Groq AI job analysis failed: %s", err_msg)
-        raise RuntimeError(f"Groq AI job analysis failed: {err_msg}") from exc
+        logger.error("AI job analysis failed: %s", err_msg)
+        raise RuntimeError(f"AI job analysis failed: {err_msg}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -318,6 +337,59 @@ def _resume_summary(resume: ParsedResume) -> Dict[str, Any]:
     }
 
 
+def _number(value: Any, fallback: float) -> float:
+    """Make imperfect provider output safe before Pydantic validation.
+
+    Models often return phrases such as ``"Not Found"`` or ``"5 years"``
+    for numeric fields.  A bad provider response must never make a screening
+    job fail; the deterministic score is the safe fallback.
+    """
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        match = re.search(r"-?\d+(?:\.\d+)?", value.replace(",", ""))
+        if match:
+            return float(match.group(0))
+    return fallback
+
+
+def _normalise_candidate_payload(data: Dict[str, Any], heuristic: CandidateAnalysis, index: int) -> Dict[str, Any]:
+    """Repair partial/invalid LLM JSON using parsed-resume heuristic values."""
+    safe = heuristic.model_dump()
+    if not isinstance(data, dict):
+        return safe
+
+    # Only accept non-empty model values. Never expose "Not Found" as a name.
+    for key, value in data.items():
+        if value not in (None, "", "Not Found"):
+            safe[key] = value
+
+    safe["candidateId"] = f"cand_{index + 1}"
+    numeric_fields = [
+        "overallScore", "experienceYears", "communication", "leadership",
+        "problemSolving", "confidence", "skillMatch", "educationMatch",
+        "experienceMatch", "projectsMatch", "overallMatch",
+    ]
+    for key in numeric_fields:
+        safe[key] = max(0.0, min(100.0, _number(data.get(key), float(getattr(heuristic, key)))))
+
+    fallback_breakdown = heuristic.scoreBreakdown.model_dump()
+    received_breakdown = data.get("scoreBreakdown") if isinstance(data.get("scoreBreakdown"), dict) else {}
+    safe["scoreBreakdown"] = {
+        key: max(0.0, min(100.0, _number(received_breakdown.get(key), fallback)))
+        for key, fallback in fallback_breakdown.items()
+    }
+
+    # Provider labels are constrained fields; preserve the safe label on bad output.
+    if safe.get("matchCategory") not in {"strong", "good", "needs-review", "low"}:
+        safe["matchCategory"] = heuristic.matchCategory
+    if safe.get("recommendation") not in {"Strong Match", "Good Match", "Needs Review", "Low Match"}:
+        safe["recommendation"] = heuristic.recommendation
+    if safe.get("hireRecommendation") not in {"Hire", "Maybe", "Reject"}:
+        safe["hireRecommendation"] = heuristic.hireRecommendation
+    return safe
+
+
 def analyze_candidate(job: JobAnalysis, resume: ParsedResume, index: int) -> CandidateAnalysis:
     logger.info("Analyzing candidate %d: %s", index + 1, resume.name)
     heuristic = ranking_service.compute_analysis(job, resume, index)
@@ -328,9 +400,8 @@ def analyze_candidate(job: JobAnalysis, resume: ParsedResume, index: int) -> Can
         _ENGINE["value"] = "offline"
         return heuristic
 
-    logger.info("AI provider: Groq")
-    logger.info("AI model: %s", settings.openai_model)
-    logger.info("Calling Groq for candidate analysis (%s)...", resume.name)
+    logger.info("AI provider: %s", settings.ai_provider)
+    logger.info("Calling %s for candidate analysis (%s)...", settings.ai_provider, resume.name)
 
     prompt = f"""You are an expert technical recruiter for an ATS tool.
 Using ONLY the resume data below (never invent information; if something is
@@ -380,12 +451,11 @@ RESUME:
 """
     try:
         data = _structured_json(prompt)
-        candidate = CandidateAnalysis.model_validate(data)
-        candidate.candidateId = f"cand_{index + 1}"
+        candidate = CandidateAnalysis.model_validate(_normalise_candidate_payload(data, heuristic, index))
         # Back-fill any fields the model omitted so the response is always complete.
         _merge_heuristic_fields(candidate, heuristic)
         _mark_engine()
-        logger.info("Groq candidate analysis completed for %s: score=%.1f", resume.name, candidate.overallScore)
+        logger.info("AI candidate analysis completed for %s: score=%.1f", resume.name, candidate.overallScore)
         return candidate
     except Exception as exc:
         err_msg = _redact_secrets(str(exc))
@@ -393,8 +463,8 @@ RESUME:
             logger.info("No AI provider configured; using heuristic fallback.")
             _ENGINE["value"] = "offline"
             return heuristic
-        logger.error("Groq AI candidate analysis failed for %s: %s", resume.name, err_msg)
-        raise RuntimeError(f"Groq AI candidate analysis failed for {resume.name}: {err_msg}") from exc
+        logger.error("AI candidate analysis failed for %s: %s", resume.name, err_msg)
+        raise RuntimeError(f"AI candidate analysis failed for {resume.name}: {err_msg}") from exc
 
 
 def _merge_heuristic_fields(ai: CandidateAnalysis, heuristic: CandidateAnalysis) -> None:

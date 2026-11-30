@@ -30,7 +30,7 @@ const STEPS = [
 
 export default function Screening() {
   const navigate = useNavigate()
-  const { isScreening, setIsScreening, jobDescription, uploadedFiles, blindScreening, setResult } =
+  const { isScreening, setIsScreening, jobDescription, uploadedFiles, blindScreening, useSampleResumes, setResult } =
     useScreening()
   const [activeStep, setActiveStep] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -53,7 +53,7 @@ export default function Screening() {
 
       try {
         const { result } = await screenResumes(
-          { jobDescription, files: uploadedFiles, blindScreening },
+          { jobDescription, files: uploadedFiles, blindScreening, useSampleResumes },
           (step) => {
             if (step < STEPS.length) setActiveStep(step)
           },
@@ -92,7 +92,7 @@ export default function Screening() {
           </h1>
           <p className="mt-2 max-w-md text-center text-sm text-slate-400">
             Our AI is reading your job description and evaluating{' '}
-            {uploadedFiles.length}{' '}
+            {useSampleResumes ? '50 sample' : uploadedFiles.length}{' '}
             resume{uploadedFiles.length > 1 ? 's' : ''} in real time.
           </p>
         </div>

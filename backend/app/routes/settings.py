@@ -1,6 +1,7 @@
 """Settings API: manage API keys, theme and offline mode."""
 
 import logging
+import os
 
 from fastapi import APIRouter, Request
 
@@ -23,6 +24,7 @@ async def get_settings_api(request: Request) -> SettingsResponse:
         openaiConfigured=bool(app_settings.openai_api_key or stored.get("openaiApiKey")),
         theme=stored.get("theme") or "dark",
         offlineMode=bool(stored.get("offlineMode")),
+        aiProvider=stored.get("aiProvider") or "gemini",
     )
 
 
@@ -41,6 +43,9 @@ async def update_settings_api(request: Request, payload: SettingsUpdate) -> Sett
     if payload.offlineMode is not None:
         updates["offlineMode"] = payload.offlineMode
         app_settings.offline_mode = payload.offlineMode
+    if payload.aiProvider is not None:
+        updates["aiProvider"] = payload.aiProvider
+        os.environ["AI_PROVIDER"] = payload.aiProvider
 
     if updates:
         stored = set_settings(updates)
@@ -52,4 +57,5 @@ async def update_settings_api(request: Request, payload: SettingsUpdate) -> Sett
         openaiConfigured=bool(app_settings.openai_api_key or stored.get("openaiApiKey")),
         theme=stored.get("theme") or "dark",
         offlineMode=bool(stored.get("offlineMode")),
+        aiProvider=stored.get("aiProvider") or "gemini",
     )

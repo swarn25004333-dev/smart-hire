@@ -59,6 +59,10 @@ class Settings:
             return self._offline_mode
         return False
 
+    @property
+    def ai_provider(self) -> str:
+        return os.getenv("AI_PROVIDER", "gemini").strip().lower()
+
     @offline_mode.setter
     def offline_mode(self, value: bool) -> None:
         self._offline_mode = bool(value)
@@ -70,11 +74,11 @@ class Settings:
 
     @property
     def groq_base_url(self) -> str:
-        return os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1").strip()
+        return os.getenv("GROK_BASE_URL", os.getenv("GROQ_BASE_URL", "https://api.x.ai/v1")).strip()
 
     @property
     def openai_model(self) -> str:
-        model = (os.getenv("GROQ_MODEL") or os.getenv("OPENAI_MODEL", "llama-3.3-70b-versatile")).strip()
+        model = (os.getenv("GROK_MODEL") or os.getenv("GROQ_MODEL") or os.getenv("OPENAI_MODEL", "grok-2-latest")).strip()
         if model.lower().startswith("llams"):
             model = "llama" + model[5:]
         return model or "llama-3.3-70b-versatile"
@@ -119,7 +123,9 @@ class Settings:
     def ai_enabled(self) -> bool:
         if self.offline_mode:
             return False
-        return bool(self.openai_api_key or self.gemini_api_key)
+        if self.ai_provider == "grok":
+            return bool(self.openai_api_key)
+        return bool(self.gemini_api_key)
 
 
 settings = Settings()

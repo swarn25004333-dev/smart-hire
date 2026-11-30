@@ -13,6 +13,9 @@ router = APIRouter()
 @router.post("/api/parse-resume", response_model=ParsedResume)
 @limiter.limit(settings.resume_parse_rate_limit)
 async def parse_resume(request: Request, resume: UploadFile = File(...)) -> ParsedResume:
+    filename = (resume.filename or "").lower()
+    if not filename.endswith((".pdf", ".docx", ".txt")):
+        raise HTTPException(status_code=400, detail="Only resume files (PDF, DOCX, or plain text) are accepted.")
     data = await resume.read()
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")

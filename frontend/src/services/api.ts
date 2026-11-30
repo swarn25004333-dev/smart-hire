@@ -36,6 +36,7 @@ export interface ScreenPayload {
   jobDescription: string
   files: UploadedFile[]
   blindScreening: boolean
+  useSampleResumes?: boolean
 }
 
 export interface ScreenResponse {
@@ -60,11 +61,9 @@ export async function screenResumes(
   const form = new FormData()
   form.append('job_description', payload.jobDescription)
   form.append('blind_screening', String(payload.blindScreening))
-  payload.files.forEach((f) => {
-    form.append('resumes', f.file, f.name)
-  })
+  payload.files.forEach((f) => form.append('resumes', f.file, f.name))
 
-  const endpoint = `${API_BASE}/screen`
+  const endpoint = `${API_BASE}${payload.useSampleResumes ? '/screen-samples' : '/screen'}`
   console.log('Sending screening request to:', endpoint)
 
   try {
@@ -248,6 +247,7 @@ export async function updateSettings(payload: {
   openaiApiKey?: string
   theme?: string
   offlineMode?: boolean
+  aiProvider?: 'gemini' | 'grok'
 }): Promise<SettingsResponse> {
   const res = await fetch(`${API_BASE}/settings`, {
     method: 'PUT',

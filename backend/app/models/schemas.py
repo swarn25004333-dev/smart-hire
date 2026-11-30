@@ -236,6 +236,7 @@ class ChatResponse(BaseModel):
 class SettingsUpdate(BaseModel):
     geminiApiKey: Optional[str] = None
     openaiApiKey: Optional[str] = None
+    aiProvider: Optional[Literal["gemini", "grok"]] = None
     theme: Optional[str] = None
     offlineMode: Optional[bool] = None
 
@@ -245,6 +246,7 @@ class SettingsResponse(BaseModel):
     openaiConfigured: bool = False
     theme: str = "dark"
     offlineMode: bool = False
+    aiProvider: Literal["gemini", "grok"] = "gemini"
 
 
 class CompareRequest(BaseModel):
