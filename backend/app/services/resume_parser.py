@@ -41,6 +41,8 @@ SKILL_LEXICON: List[str] = [
     # Mobile / Other
     "flutter", "dart", "android", "ios", "swiftui", "unity", "unreal",
     "agile", "scrum", "kanban", "jira", "confluence", "sap",
+    "seo", "copywriting", "content writing", "digital marketing", "wordpress",
+    "brand strategy", "social media", "google analytics", "crm", "salesforce",
 ]
 
 EDUCATION_KEYWORDS: List[str] = [
@@ -64,15 +66,15 @@ SECTION_ALIASES = {
     "about me": "summary", "career objective": "summary",
     "education": "education", "academics": "education",
     "academic background": "education", "academic": "education",
-    "skills": "skills", "technical skills": "skills",
+    "skills": "skills", "general skills": "skills", "generalskills": "skills", "technical skills": "skills",
     "core competencies": "skills", "competencies": "skills",
     "technologies": "skills", "tech skills": "skills",
-    "experience": "experience", "work experience": "experience",
+    "experience": "experience", "work experience": "experience", "workexperience": "experience",
     "professional experience": "experience", "work history": "experience",
     "employment history": "experience", "employment": "experience",
     "professional background": "experience",
     "projects": "projects", "project experience": "projects",
-    "personal projects": "projects", "academic projects": "projects",
+    "personal projects": "projects", "personalprojects": "projects", "academic projects": "projects",
     "key projects": "projects",
     "certifications": "certifications", "certificates": "certifications",
     "certification": "certifications", "licenses": "certifications",
@@ -132,9 +134,55 @@ def _extract_pdf(data: bytes) -> str:
     doc = fitz.open(stream=data, filetype="pdf")
     try:
         pages = [page.get_text("text") for page in doc]
+        extracted = "\n".join(pages).strip()
+        # Some polished resume templates are effectively a page image inside a
+        # PDF. OCR stays entirely on the server and is used only when normal
+        # PDF text extraction returns too little content.
+        if len(re.sub(r"\s+", "", extracted)) < 80:
+            extracted = _ocr_pdf_pages(doc)
     finally:
         doc.close()
-    return "\n".join(pages).strip()
+    return extracted
+
+
+def _ocr_pdf_pages(doc) -> str:
+    """Read an image-only PDF locally with RapidOCR.
+
+    The model is bundled by the Python package at deploy time; no resume is
+    transmitted to an external OCR service. OCR output remains subject to the
+    same resume parsing and validation as text-based PDFs.
+    """
+    try:
+        import fitz
+        import numpy as np
+        from rapidocr_onnxruntime import RapidOCR
+    except ImportError as exc:
+        raise ValueError(
+            "This scanned resume needs the offline OCR component, which is unavailable on this server. Upload a text-based PDF/DOCX instead."
+        ) from exc
+
+    engine = RapidOCR()
+    lines: List[str] = []
+    for page in doc:
+        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        result, _ = engine(image)
+        if result:
+            # Preserve reading order for two-column templates: section bodies
+            # should remain in their own column instead of being interleaved.
+            left: List[tuple[float, str]] = []
+            right: List[tuple[float, str]] = []
+            for row in result:
+                if len(row) <= 1 or not str(row[1]).strip():
+                    continue
+                box = row[0]
+                x_center = sum(point[0] for point in box) / len(box)
+                y_top = min(point[1] for point in box)
+                (left if x_center < pix.width * 0.52 else right).append((y_top, str(row[1]).strip()))
+            lines.extend(text for _, text in sorted(left))
+            lines.append("")
+            lines.extend(text for _, text in sorted(right))
+    return "\n".join(lines).strip()
 
 
 def _extract_docx(data: bytes) -> str:
@@ -270,7 +318,7 @@ def _looks_like_company_line(line: str) -> bool:
     return bool(
         re.search(
             r"(at |@ |llc|ltd|inc|corp|pvt|technolog|systems|solutions|"
-            r"company|lab|studios|academy|university|firm)",
+            r"company|lab|studios|academy|university|firm|agency|co\.)",
             line,
             re.IGNORECASE,
         )
@@ -299,7 +347,12 @@ def _extract_experience(body: List[str]) -> List[Experience]:
         if not line:
             continue
 
-        if DATE_RANGE_RE.match(line):
+        is_month_year_range = bool(re.search(
+            r"\b\d{1,2}[/-](?:19|20)\d{2}\s*[-–—]\s*(?:present|current|now|\d{1,2}[/-](?:19|20)\d{2})",
+            line,
+            re.IGNORECASE,
+        ))
+        if DATE_RANGE_RE.match(line) or is_month_year_range:
             if current is None:
                 current = Experience(role="Not Found", company="Not Found")
                 experiences.append(current)
