@@ -24,7 +24,7 @@ async def get_settings_api(request: Request) -> SettingsResponse:
         openaiConfigured=bool(app_settings.openai_api_key or stored.get("openaiApiKey")),
         theme=stored.get("theme") or "dark",
         offlineMode=bool(stored.get("offlineMode")),
-        aiProvider=stored.get("aiProvider") or "gemini",
+        aiProvider=stored.get("aiProvider") or app_settings.ai_provider,
     )
 
 
@@ -57,5 +57,5 @@ async def update_settings_api(request: Request, payload: SettingsUpdate) -> Sett
         openaiConfigured=bool(app_settings.openai_api_key or stored.get("openaiApiKey")),
         theme=stored.get("theme") or "dark",
         offlineMode=bool(stored.get("offlineMode")),
-        aiProvider=stored.get("aiProvider") or "gemini",
+        aiProvider=stored.get("aiProvider") or app_settings.ai_provider,
     )

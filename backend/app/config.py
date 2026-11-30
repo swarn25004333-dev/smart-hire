@@ -61,7 +61,12 @@ class Settings:
 
     @property
     def ai_provider(self) -> str:
-        return os.getenv("AI_PROVIDER", "gemini").strip().lower()
+        configured = os.getenv("AI_PROVIDER", "").strip().lower()
+        if configured in {"gemini", "grok"}:
+            return configured
+        # Preserve existing Groq-compatible deployments until the user chooses
+        # Gemini in Settings. This avoids silently disabling online screening.
+        return "grok" if self.openai_api_key else "gemini"
 
     @offline_mode.setter
     def offline_mode(self, value: bool) -> None:
