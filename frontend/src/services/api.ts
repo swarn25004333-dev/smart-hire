@@ -1,6 +1,7 @@
 import type { ScreeningResult } from '@/types'
 import { generateMockResult } from '@/data/mockData'
 import type { UploadedFile } from '@/context/ScreeningContext'
+import { extractTextOrOcrPdf } from '@/lib/pdfOcr'
 import type {
   AnalyticsResponse,
   CandidateListResponse,
@@ -58,10 +59,17 @@ export async function screenResumes(
 
   onProgress?.(2)
 
+  const processedFiles = await Promise.all(
+    payload.files.map(async (f) => ({
+      name: f.name,
+      file: await extractTextOrOcrPdf(f.file),
+    })),
+  )
+
   const form = new FormData()
   form.append('job_description', payload.jobDescription)
   form.append('blind_screening', String(payload.blindScreening))
-  payload.files.forEach((f) => form.append('resumes', f.file, f.name))
+  processedFiles.forEach((f) => form.append('resumes', f.file, f.file.name))
 
   const endpoint = `${API_BASE}${payload.useSampleResumes ? '/screen-samples' : '/screen'}`
   console.log('Sending screening request to:', endpoint)
