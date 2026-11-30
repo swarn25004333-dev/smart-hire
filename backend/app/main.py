@@ -98,6 +98,7 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         settings.frontend_origin,  # from FRONTEND_ORIGIN env var (may duplicate above – harmless)
     ],
+    allow_origin_regex=r"https://smart-hire.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
