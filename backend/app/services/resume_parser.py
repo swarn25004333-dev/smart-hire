@@ -5,7 +5,9 @@ performs a heuristic structure pass. The optional AI layer can later
 refine the structured output.
 """
 
+import gc
 import io
+import os
 import re
 from datetime import datetime
 from typing import Dict, List, Optional
@@ -145,6 +147,35 @@ def _extract_pdf(data: bytes) -> str:
     return extracted
 
 
+_OCR_ENGINE = None
+_MAX_OCR_PAGES = 5
+_MAX_OCR_SIDE_PX = 1280.0
+
+
+def _get_ocr_engine():
+    """Lazily initialize and cache a low-memory RapidOCR engine."""
+    global _OCR_ENGINE
+    if _OCR_ENGINE is not None:
+        return _OCR_ENGINE
+
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+
+    from rapidocr_onnxruntime import RapidOCR
+
+    try:
+        _OCR_ENGINE = RapidOCR(
+            use_angle_cls=False,
+            intra_op_num_threads=1,
+            inter_op_num_threads=1,
+            det_limit_side_len=736,
+        )
+    except TypeError:
+        _OCR_ENGINE = RapidOCR()
+    return _OCR_ENGINE
+
+
 def _ocr_pdf_pages(doc) -> str:
     """Read an image-only PDF locally with RapidOCR.
 
@@ -155,18 +186,32 @@ def _ocr_pdf_pages(doc) -> str:
     try:
         import fitz
         import numpy as np
-        from rapidocr_onnxruntime import RapidOCR
+        import rapidocr_onnxruntime  # noqa: F401
     except ImportError as exc:
         raise ValueError(
             "This scanned resume needs the offline OCR component, which is unavailable on this server. Upload a text-based PDF/DOCX instead."
         ) from exc
 
-    engine = RapidOCR()
+    engine = _get_ocr_engine()
     lines: List[str] = []
-    for page in doc:
-        pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-        image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-        result, _ = engine(image)
+    for page_index, page in enumerate(doc):
+        if page_index >= _MAX_OCR_PAGES:
+            break
+        rect = page.rect
+        longest_side = max(rect.width, rect.height, 1.0)
+        scale = min(1.5, max(1.0, _MAX_OCR_SIDE_PX / longest_side))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n).copy()
+        page_width = pix.width
+        del pix
+        try:
+            try:
+                result, _ = engine(image, use_det=True, use_cls=False, use_rec=True)
+            except TypeError:
+                result, _ = engine(image)
+        finally:
+            del image
+            gc.collect()
         if result:
             # Preserve reading order for two-column templates: section bodies
             # should remain in their own column instead of being interleaved.
@@ -178,7 +223,7 @@ def _ocr_pdf_pages(doc) -> str:
                 box = row[0]
                 x_center = sum(point[0] for point in box) / len(box)
                 y_top = min(point[1] for point in box)
-                (left if x_center < pix.width * 0.52 else right).append((y_top, str(row[1]).strip()))
+                (left if x_center < page_width * 0.52 else right).append((y_top, str(row[1]).strip()))
             lines.extend(text for _, text in sorted(left))
             lines.append("")
             lines.extend(text for _, text in sorted(right))

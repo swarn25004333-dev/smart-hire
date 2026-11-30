@@ -81,6 +81,15 @@ async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) 
     response = limiter._inject_headers(response, getattr(request.state, "view_rate_limit", None))
     return response
 
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger("smart-hire").exception("Unhandled server error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error while processing the request."},
+    )
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
