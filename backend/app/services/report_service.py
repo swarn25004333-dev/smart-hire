@@ -99,56 +99,75 @@ def generate_candidate_report(
     # Header
     page.draw_rect((0, 0, 595, 96), color=None, fill=DARK)
     page.draw_rect((0, 96, 595, 100), color=None, fill=CYAN)
-    page.insert_text((40, 42), "SMART HIRE AI", fontname="hebo", fontsize=15, color=CYAN)
-    page.insert_text((40, 62), "Candidate Screening Report", fontname="hebo", fontsize=22, color=(1, 1, 1))
-    page.insert_text((40, 82), f"Generated {date_str}", fontname="helv", fontsize=9, color=(0.7, 0.75, 0.85))
-    page.insert_text((430, 62), "ATS Score", fontname="hebo", fontsize=11, color=(0.7, 0.75, 0.85))
+    page.insert_text((40, 34), "SMART HIRE AI", fontname="hebo", fontsize=12, color=CYAN)
+    page.insert_text((40, 58), "Candidate Screening Report", fontname="hebo", fontsize=21, color=(1, 1, 1))
+    page.insert_text((40, 79), f"Generated {date_str}", fontname="helv", fontsize=9, color=(0.7, 0.75, 0.85))
 
-    # Gauge (semicircle approximation with arc segments)
+    # ATS Score badge + circular progress ring (fully contained inside header)
     score = max(0.0, min(100.0, candidate.overallScore))
-    gauge_cx, gauge_cy, gauge_r = 500, 86, 32
-    for i in range(1, 21):
-        start = 180 + (i - 1) * 9
-        end = 180 + i * 9
-        color = _score_color(score)
+    score_color = _score_color(score)
+    gauge_cx, gauge_cy, gauge_r = 520, 48, 25
+    # Background ring
+    page.draw_circle((gauge_cx, gauge_cy), gauge_r, color=(0.2, 0.25, 0.36), width=4.5)
+    # Filled arc from top (-90 deg) clockwise proportional to score
+    steps = max(1, int(round(36 * (score / 100.0))))
+    for i in range(steps):
+        a1 = (-90 + i * 10) * math.pi / 180.0
+        a2 = (-90 + (i + 1) * 10) * math.pi / 180.0
         page.draw_line(
-            (gauge_cx + gauge_r * 0.8 * math.cos(start * math.pi / 180),
-             gauge_cy - gauge_r * 0.8 * math.sin(start * math.pi / 180)),
-            (gauge_cx + gauge_r * 0.8 * math.cos(end * math.pi / 180),
-             gauge_cy - gauge_r * 0.8 * math.sin(end * math.pi / 180)),
-            color=color,
-            width=5,
+            (gauge_cx + gauge_r * math.cos(a1), gauge_cy + gauge_r * math.sin(a1)),
+            (gauge_cx + gauge_r * math.cos(a2), gauge_cy + gauge_r * math.sin(a2)),
+            color=score_color,
+            width=4.5,
         )
-    page.insert_text((471, 92), f"{score:.0f}%", fontname="hebo", fontsize=15, color=(1, 1, 1))
+    score_txt = f"{score:.0f}%"
+    score_tw = fitz.get_text_length(score_txt, fontname="hebo", fontsize=13)
+    page.insert_text((gauge_cx - score_tw / 2, gauge_cy + 5), score_txt, fontname="hebo", fontsize=13, color=(1, 1, 1))
+    label_tw = fitz.get_text_length("ATS SCORE", fontname="hebo", fontsize=7.5)
+    page.insert_text((gauge_cx - label_tw / 2, 86), "ATS SCORE", fontname="hebo", fontsize=7.5, color=(0.7, 0.75, 0.85))
 
-    y = 128
+    y = 120
 
-    def section(title):
+    def ensure_space(needed: float) -> None:
+        nonlocal page, y
+        if y + needed > 800:
+            page = doc.new_page(width=595, height=842)
+            y = 44
+
+    def section(title: str) -> float:
         nonlocal y
-        page.draw_line((40, y - 6), (150, y - 6), color=CYAN, width=2)
-        page.insert_text((40, y), title.upper(), fontname="hebo", fontsize=12, color=DARK)
-        y += 8
+        ensure_space(40)
+        page.insert_text((40, y + 12), title.upper(), fontname="hebo", fontsize=11.5, color=DARK)
+        page.draw_line((40, y + 17), (555, y + 17), color=(0.88, 0.91, 0.95), width=0.8)
+        page.draw_line((40, y + 17), (130, y + 17), color=CYAN, width=2.2)
+        y += 28
         return y
 
-    def body(text, size=9.5):
+    def body(text: str, size: float = 9.5, color=TEXT) -> None:
         nonlocal y
-        lines = _wrap_lines(doc, text, "helv", size, 505)
-        height = len(lines) * size * 1.35 + 4
-        _draw_textbox(page, (40, y, 545, y + height), lines, "helv", size)
-        y += height
+        lines = _wrap_lines(doc, text, "helv", size, 515)
+        if not lines:
+            return
+        line_step = size * 1.4
+        height = len(lines) * line_step + 4
+        ensure_space(height)
+        for line in lines:
+            page.insert_text((40, y + size), line, fontname="helv", fontsize=size, color=color)
+            y += line_step
+        y += 4
 
     # Candidate summary
     section("Candidate")
-    body(f"{candidate.name}  ·  {candidate.email}  ·  {candidate.phone}", size=10)
+    body(f"{candidate.name}  |  {candidate.email}  |  {candidate.phone}", size=10, color=DARK)
     if candidate.location:
         body(f"Location: {candidate.location}")
     body(
-        f"Experience: {candidate.experienceYears:.0f} years  ·  "
-        f"Education: {candidate.educationLevel}  ·  "
-        f"Notice: {candidate.noticePeriod}  ·  "
+        f"Experience: {candidate.experienceYears:.0f} years  |  "
+        f"Education: {candidate.educationLevel}  |  "
+        f"Notice: {candidate.noticePeriod}  |  "
         f"Expected: {candidate.expectedSalary}"
     )
-    y += 6
+    y += 10
 
     # Score breakdown bar chart
     section("Score Breakdown")
@@ -161,61 +180,82 @@ def generate_candidate_report(
         ("certifications", "Certifications", (0.03, 0.65, 0.42)),
         ("preferredSkills", "Preferred", AMBER),
     ]
-    chart_x0, chart_x1 = 40, 545
-    chart_y0 = y
+    ensure_space(len(labels) * 22 + 12)
+    chart_x0, chart_x1 = 165, 515
     for idx, (key, label, color) in enumerate(labels):
-        row_y = chart_y0 + idx * 22
-        value = min(100.0, float(breakdown.get(key, 0)))
-        page.insert_text((40, row_y + 10), label, fontname="helv", fontsize=8.5, color=MUTED)
-        bar_w = (chart_x1 - 170) * (value / 100)
-        page.draw_rect((170, row_y, 170 + bar_w, row_y + 10), color=None, fill=color)
-        page.insert_text((170 + bar_w + 6, row_y + 10), f"{value:.0f}%", fontname="hebo", fontsize=8.5, color=DARK)
-    y = chart_y0 + len(labels) * 22 + 8
+        row_y = y + idx * 22
+        value = max(0.0, min(100.0, float(breakdown.get(key, 0))))
+        page.insert_text((40, row_y + 9), label, fontname="helv", fontsize=9, color=MUTED)
+        # Track background
+        page.draw_rect((chart_x0, row_y + 1, chart_x1, row_y + 10), color=None, fill=(0.93, 0.95, 0.97))
+        bar_w = (chart_x1 - chart_x0) * (value / 100.0)
+        if bar_w > 0:
+            page.draw_rect((chart_x0, row_y + 1, chart_x0 + bar_w, row_y + 10), color=None, fill=color)
+        page.insert_text((chart_x1 + 8, row_y + 9), f"{value:.0f}%", fontname="hebo", fontsize=8.5, color=DARK)
+    y += len(labels) * 22 + 12
 
     # Skills
     section("Skills")
     matched = candidate.matchedSkills or candidate.skillsMatch or []
     missing = candidate.missingSkills or []
     if matched:
-        body("Matched Skills:  " + ", ".join(matched))
+        body("Matched Skills: " + ", ".join(matched))
     if missing:
-        body("Missing Skills:  " + ", ".join(missing), size=9.5)
-    y += 4
+        body("Missing Skills: " + ", ".join(missing), size=9.5)
+    if not matched and not missing:
+        body("No skill tags recorded.")
+    y += 8
 
     # Strengths & Weaknesses (two columns)
     section("Strengths & Weaknesses")
     strengths = candidate.strengths or []
     weaknesses = candidate.weaknesses or []
-    col_top = y
-    page.insert_text((40, y), "STRENGTHS", fontname="hebo", fontsize=10, color=GREEN)
-    page.insert_text((320, y), "WEAKNESSES", fontname="hebo", fontsize=10, color=RED)
-    y += 8
-    strength_lines = []
-    for s in strengths:
-        strength_lines.append("\u2022  " + s)
-        for sub in _wrap_lines(doc, s, "helv", 9, 250):
-            strength_lines.append("     " + sub)
-    weak_lines = []
-    for w in weaknesses:
-        weak_lines.append("\u2022  " + w)
-        for sub in _wrap_lines(doc, w, "helv", 9, 210):
-            weak_lines.append("     " + sub)
-    _draw_textbox(page, (40, y, 295, y + 120), strength_lines, "helv", 9, TEXT)
-    _draw_textbox(page, (320, y, 545, y + 120), weak_lines, "helv", 9, TEXT)
-    y += 130
+
+    def _measure_col(items: List[str], width: float) -> float:
+        total_h = 0.0
+        for item in items:
+            wrapped = _wrap_lines(doc, item, "helv", 9, width - 14) or [item]
+            total_h += len(wrapped) * 12.5 + 4
+        return total_h
+
+    col_h = max(_measure_col(strengths, 240), _measure_col(weaknesses, 235), 20.0)
+    ensure_space(col_h + 24)
+
+    page.insert_text((40, y + 10), "STRENGTHS", fontname="hebo", fontsize=9.5, color=GREEN)
+    page.insert_text((310, y + 10), "WEAKNESSES", fontname="hebo", fontsize=9.5, color=RED)
+    y += 20
+
+    def _draw_bullet_col(items: List[str], x_start: float, width: float, dot_color) -> float:
+        cy = y
+        if not items:
+            page.insert_text((x_start, cy + 9), "None recorded.", fontname="helv", fontsize=9, color=MUTED)
+            return cy + 16
+        for item in items:
+            wrapped = _wrap_lines(doc, item, "helv", 9, width - 14) or [item]
+            page.draw_circle((x_start + 3, cy + 6), 2.2, color=None, fill=dot_color)
+            for line in wrapped:
+                page.insert_text((x_start + 12, cy + 9), line, fontname="helv", fontsize=9, color=TEXT)
+                cy += 12.5
+            cy += 4
+        return cy
+
+    left_end = _draw_bullet_col(strengths, 40, 240, GREEN)
+    right_end = _draw_bullet_col(weaknesses, 310, 235, RED)
+    y = max(left_end, right_end) + 12
 
     # AI summary + recommendation
     section("AI Summary & Recommendation")
     body(candidate.aiSummary or candidate.recommendationExplanation or "No AI summary available.")
+    ensure_space(24)
     rec_color = _score_color(score)
-    page.insert_text((40, y + 6), "Recommendation:", fontname="hebo", fontsize=10, color=DARK)
-    page.insert_text((140, y + 6), candidate.recommendation.upper(), fontname="hebo", fontsize=10, color=rec_color)
-    y += 18
+    page.insert_text((40, y + 10), "Recommendation:", fontname="hebo", fontsize=10, color=DARK)
+    page.insert_text((135, y + 10), candidate.recommendation.upper(), fontname="hebo", fontsize=10, color=rec_color)
+    y += 24
 
     # Interview questions
     questions = candidate.interviewQuestions or []
     if questions:
-        y += 4
+        y += 6
         section("Suggested Interview Questions")
         for i, q in enumerate(questions[:6], 1):
             body(f"{i}. {q}", size=9)
